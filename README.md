@@ -25,11 +25,13 @@ Local municipal administrations often struggle with scattered complaint channels
 | **HTTP Client** | Axios | Clean REST requests with request interceptors for Bearer auth tokens. |
 | **Maps** | Leaflet & OpenStreetMap | Free, open-source maps without paid API keys or credit card requirements. |
 | **Charts** | Recharts | Simple, declarative SVG charts for department workload and issue distribution. |
-| **Backend** | Python 3 & Flask | Minimalist, readable route handlers without complex metaprogramming or boilerplate. |
+| **Backend** | Python 3 & FastAPI | Clean `APIRouter` endpoints, automatic Pydantic validation, and interactive `/docs` Swagger UI. |
+| **ASGI Server** | Uvicorn | Fast, lightweight server to run FastAPI locally on `http://localhost:5000`. |
+| **Validation** | Pydantic (`BaseModel`) | Automatic request body validation and clear JSON error responses. |
 | **Database** | MySQL Server 8.0 | Standard relational database with parameterized queries and foreign keys. |
-| **DB Connector**| `mysql-connector-python` | Official, beginner-friendly MySQL database driver. |
-| **Security** | Werkzeug & itsdangerous | Industry-standard password hashing and secure session tokens. |
-| **Testing** | pytest | Straightforward automated test runner for verifying APIs and business rules. |
+| **DB Connector**| `mysql-connector-python` | Official, beginner-friendly MySQL database driver (raw SQL, no ORM). |
+| **Security** | Werkzeug & PyJWT | Salted password hashing and expiring signed JWT Bearer tokens (`HS256`). |
+| **Testing** | pytest & FastAPI `TestClient` (`httpx`) | Automated test suite for verifying API endpoints and business rules. |
 
 ---
 
@@ -121,16 +123,17 @@ departments (id, name, description, created_at)
 ```text
 CivicTrack/
 ├── backend/
-│   ├── app.py                     # Main Flask application & CORS setup
-│   ├── config.py                  # Environment settings & upload folder configuration
+│   ├── app.py                     # Main FastAPI application, CORSMiddleware & exception handlers
+│   ├── config.py                  # Environment settings, JWT config & upload folder configuration
+│   ├── schemas.py                 # Pydantic BaseModel classes for request/response validation
 │   ├── database.py                # Parameterized MySQL query helpers (execute_query, fetch_one, fetch_all)
 │   ├── schema.sql                 # MySQL schema definitions with CREATE TABLE IF NOT EXISTS
-│   ├── seed.py                    # Database initialization & demo account seeding
-│   ├── requirements.txt           # Python dependencies
+│   ├── seed.py                    # Database initialization & Hyderabad demo data seeding
+│   ├── requirements.txt           # Python dependencies (FastAPI, uvicorn, PyJWT, etc.)
 │   ├── .env                       # Local database credentials (Git-ignored)
 │   ├── .env.example               # Template environment configuration
 │   ├── uploads/                   # Stored complaint and resolution photos
-│   ├── routes/
+│   ├── routes/                    # FastAPI APIRouter modules
 │   │   ├── auth.py                # Citizen registration, login, /api/auth/me
 │   │   ├── complaints.py          # CRUD complaints, file upload, tracking lookup
 │   │   ├── workflow.py            # Status transitions, assign officer, escalations, reopen
@@ -141,10 +144,11 @@ CivicTrack/
 │   │   └── feedback.py            # Citizen ratings and comments
 │   ├── services/
 │   │   ├── routing.py             # Rule-based category routing & SLA deadline calculation
-│   │   ├── duplicate_detector.py  # difflib & geographic coordinate proximity matching
-│   │   └── auth_helpers.py        # Token generation, @login_required, @role_required
+│   │   ├── duplicate_detector.py  # difflib & Haversine geographic proximity matching
+│   │   ├── upload_helpers.py      # Shared image validation (5 MB max, extensions, UUID names)
+│   │   └── auth_helpers.py        # PyJWT token helpers & FastAPI Depends() role guards
 │   └── tests/
-│       ├── conftest.py            # Pytest test fixtures and auth headers
+│       ├── conftest.py            # Pytest fixtures using FastAPI TestClient & JWT headers
 │       └── test_civictrack.py     # 12 automated unit and integration tests
 ├── frontend/
 │   ├── index.html                 # Shell with Leaflet CSS link
@@ -215,16 +219,15 @@ Copy `.env.example` to `backend/.env`:
 ```powershell
 copy backend\.env.example backend\.env
 ```
-Open `backend/.env` in VS Code and set your local MySQL password:
+Open `backend/.env` in VS Code and set your local MySQL credentials (prefer a dedicated least-privilege MySQL user like `civictrack_user`):
 ```ini
-FLASK_APP=app.py
-FLASK_ENV=development
-SECRET_KEY=civictrack_secret_key_demo
+APP_ENV=development
+SECRET_KEY=your_secure_secret_key_change_me_in_production
 PORT=5000
 
 DB_HOST=localhost
 DB_PORT=3306
-DB_USER=root
+DB_USER=civictrack_user
 DB_PASSWORD=your_mysql_password_here
 DB_NAME=civictrack_db
 
@@ -233,21 +236,23 @@ MAX_CONTENT_LENGTH=5242880
 ```
 
 > [!NOTE]
-> Database setup and seeding scripts use `CREATE DATABASE IF NOT EXISTS` and `CREATE TABLE IF NOT EXISTS`, making them safe to re-run without dropping existing data.
+> Database setup and seeding scripts use `CREATE DATABASE IF NOT EXISTS` and `CREATE TABLE IF NOT EXISTS`, making them safe to re-run without dropping existing data. Sample complaints are seeded with **Hyderabad, Telangana** locations (Ameerpet, Kukatpally, Banjara Hills, Madhapur, Begumpet), and the default map center is `17.3850, 78.4867`.
 
 ---
 
-### Step 3: Install Python Dependencies & Initialize Database
-Install backend packages:
+### Step 3: Create Virtual Environment, Install Dependencies & Initialize Database
+From the project root:
 ```powershell
-python -m pip install -r backend/requirements.txt
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r backend\requirements.txt
 ```
 
 Initialize the MySQL database and seed demo data:
 ```powershell
-python backend/seed.py
+python backend\seed.py
 ```
-*Output will confirm departments, 4 role demo accounts, and sample complaints created successfully.*
+*Output will confirm departments, 4 role demo accounts, and 6 Hyderabad sample complaints created successfully.*
 
 ---
 
@@ -262,16 +267,20 @@ npm install
 
 ### Step 5: Start the Application
 
-**Terminal 1 — Run Flask Backend:**
+**Terminal 1 — Run FastAPI Backend (with Uvicorn):**
 ```powershell
+cd c:\Users\jayan\OneDrive\Desktop\Mark1
+.\.venv\Scripts\Activate.ps1
 cd backend
-python app.py
+python -m uvicorn app:app --host 127.0.0.1 --port 5000 --reload
 ```
-*Backend runs on `http://localhost:5000`.*
+- **Backend API:** `http://localhost:5000`
+- **Health check:** `http://localhost:5000/api/health`
+- **Interactive Swagger UI:** `http://localhost:5000/docs` (click **Authorize** to paste a JWT Bearer token from `/api/auth/login`)
 
 **Terminal 2 — Run Vite Frontend:**
 ```powershell
-cd frontend
+cd c:\Users\jayan\OneDrive\Desktop\Mark1\frontend
 npm run dev
 ```
 *Frontend runs on `http://localhost:5173`.*
@@ -286,8 +295,8 @@ The login page includes **1-Click Demo Selectors** for instant testing:
 
 | Role | Email | Password | Assigned Scope |
 |---|---|---|---|
-| **Citizen** | `priya.citizen@example.com` | `Citizen@123` | Indiranagar resident; reports issues |
-| **Citizen** | `rahul.citizen@example.com` | `Citizen@123` | HSR Layout resident; reports issues |
+| **Citizen** | `priya.citizen@example.com` | `Citizen@123` | Hyderabad resident (Ameerpet / Banjara Hills); reports issues |
+| **Citizen** | `rahul.citizen@example.com` | `Citizen@123` | Hyderabad resident (Kukatpally / Madhapur); reports issues |
 | **Roads Officer** | `roads.officer@civictrack.org` | `Officer@123` | Roads and Infrastructure Department |
 | **Water Officer** | `water.officer@civictrack.org` | `Officer@123` | Water Supply Department |
 | **Sanitation Officer** | `sanitation.officer@civictrack.org` | `Officer@123` | Sanitation and Waste Management |
@@ -306,17 +315,17 @@ python -m pytest backend/tests/test_civictrack.py -v
 ```
 
 ### Verified Test Cases (12/12 Passing)
-- `test_auth_login_successful`: Valid credentials return signed Bearer token.
+- `test_auth_login_successful`: Valid credentials return a signed JWT Bearer token.
 - `test_auth_login_invalid_password`: Returns HTTP 401 on incorrect password.
-- `test_citizen_registration`: Registers citizen account and denies unauthorized officer self-registration.
+- `test_citizen_registration`: Registers a new citizen account (`role = citizen`).
 - `test_department_routing_logic`: Verifies deterministic category-to-department dictionary.
 - `test_sla_deadline_calculation`: Verifies 24h, 72h, and 7-day target resolution windows.
-- `test_citizen_submit_complaint_and_tracking_id`: Generates unique `CT-` ID and stores initial audit history.
+- `test_citizen_submit_complaint_and_tracking_id`: Submits a complaint as form data, generates a unique `CT-` ID, and stores initial audit history.
 - `test_officer_department_isolation`: Verifies Water Officer cannot update Roads department issues (HTTP 403).
-- `test_valid_and_invalid_status_workflow`: Prevents illegal transitions (e.g. Assigned to Verified).
+- `test_valid_and_invalid_status_workflow`: Prevents illegal transitions (e.g. Assigned to Verified) and verifies `Assigned → In Progress → Resolved`.
 - `test_supervisor_escalation`: Escalates overdue complaints and records audit note.
-- `test_rule_based_duplicate_detection`: Matches complaints with $\ge 60\%$ similarity based on location proximity and keywords.
-- `test_feedback_submission`: Allows citizen rating (1–5 stars) on resolved complaints.
+- `test_rule_based_duplicate_detection`: Creates a fresh Hyderabad complaint (cleaned up afterward), checks matches with $\ge 60\%$ similarity within the 30-day lookback window.
+- `test_feedback_submission`: Allows citizen rating (1–5 stars) on resolved/verified complaints.
 - `test_dashboards_endpoints`: Verifies aggregate metric endpoints for Citizen and Supervisor portals.
 
 ---
@@ -327,9 +336,11 @@ To study this project and understand how the full-stack architecture works:
 
 1. **Database Schema (`backend/schema.sql`)**: Understand how tables relate using foreign keys (`citizen_id`, `department_id`, `assigned_officer_id`).
 2. **Database Helper (`backend/database.py`)**: Learn how parameterized SQL queries protect against SQL injection.
-3. **Business Rules (`backend/services/routing.py` & `duplicate_detector.py`)**: Examine the clean Python logic for SLA calculation, category mapping, and duplicate detection using `difflib`.
-4. **Authentication & RBAC (`backend/services/auth_helpers.py` & `routes/auth.py`)**: See how `@login_required` and `@role_required` enforce permissions on API routes.
-5. **Workflow State Machine (`backend/routes/workflow.py`)**: Understand how valid state transitions are enforced and how audit trail records are created.
-6. **Frontend REST Client (`frontend/src/services/api.js`)**: Learn how Axios request interceptors attach Bearer tokens.
-7. **Frontend State & Navigation (`frontend/src/App.jsx` & `pages/`)**: Study how React functional components, `useState`, and `useEffect` load data and render interactive UI components.
-8. **Learning Guide (`docs/LEARNING_GUIDE.md`)**: Read the in-depth module explanations and viva preparation questions.
+3. **Business Rules (`backend/services/routing.py` & `duplicate_detector.py`)**: Examine the clean Python logic for SLA calculation, category mapping, and duplicate detection using `difflib` and Haversine distance.
+4. **Request Validation & Uploads (`backend/schemas.py` & `services/upload_helpers.py`)**: See how Pydantic `BaseModel` validates JSON bodies and how images are safely checked and saved with UUID names.
+5. **Authentication & RBAC (`backend/services/auth_helpers.py` & `routes/auth.py`)**: See how PyJWT tokens and FastAPI `Depends(get_current_user)` / `Depends(require_roles(...))` protect API routes.
+6. **Workflow State Machine (`backend/routes/workflow.py`)**: Understand how valid state transitions are enforced and how audit trail records are created.
+7. **Frontend REST Client (`frontend/src/services/api.js`)**: Learn how Axios request interceptors attach Bearer tokens.
+8. **Frontend State & Navigation (`frontend/src/App.jsx` & `pages/`)**: Study how React functional components, `useState`, and `useEffect` load data and render interactive UI components.
+9. **Interactive API Docs (`http://localhost:5000/docs`)**: Test FastAPI endpoints directly from Swagger UI.
+10. **Learning Guide (`docs/LEARNING_GUIDE.md`)**: Read the in-depth module explanations and viva preparation questions. *(Note: some older examples in that guide may still reference Flask equivalents.)*
